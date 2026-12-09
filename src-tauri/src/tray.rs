@@ -14,7 +14,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("GestureOS")
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?)
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => report(show_main_window(app)),
             "enabled" => {
@@ -61,9 +61,27 @@ pub fn show_main_window(app: &AppHandle) -> Result<(), String> {
         .ok_or_else(|| "GestureOS main window is unavailable.".to_string())?;
     window.show().map_err(|error| format!("Could not show GestureOS: {error}"))?;
     window.unminimize().map_err(|error| format!("Could not restore GestureOS: {error}"))?;
-    window.set_focus().map_err(|error| format!("Could not focus GestureOS: {error}"))?;
+    if let Err(error) = window.set_focus() {
+        eprintln!("Could not focus GestureOS: {error}");
+    }
+    if let Err(error) = app.emit("gestureos://window-visibility", true) {
+        eprintln!("Could not notify camera of restored window: {error}");
+    }
     app.emit("gestureos://open-switcher", ())
         .map_err(|error| format!("Could not refresh the window switcher: {error}"))?;
+    Ok(())
+}
+
+pub fn hide_main_window(app: &AppHandle) -> Result<(), String> {
+    let window = app.get_webview_window("main")
+        .ok_or_else(|| "GestureOS main window is unavailable.".to_string())?;
+    if let Err(error) = crate::system_window_actions::stop_alt_tab() {
+        eprintln!("Could not release Alt+Tab before hiding: {error}");
+    }
+    window.hide().map_err(|error| format!("Could not hide GestureOS: {error}"))?;
+    if let Err(error) = app.emit("gestureos://window-visibility", false) {
+        eprintln!("Could not notify camera of hidden window: {error}");
+    }
     Ok(())
 }
 

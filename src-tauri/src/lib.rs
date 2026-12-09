@@ -16,7 +16,14 @@ pub struct AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Err(error) = tray::show_main_window(app) {
+            eprintln!("Could not restore existing GestureOS instance: {error}");
+        }
+    }));
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(AppState {
             hotkey_enabled: AtomicBool::new(true),
@@ -47,10 +54,18 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" { return; }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                if let Err(error) = window.hide() {
-                    eprintln!("Could not hide GestureOS window: {error}");
+                let app = window.app_handle().clone();
+                let handle = app.clone();
+                // Defer native window changes until after the close event.
+                if let Err(error) = app.run_on_main_thread(move || {
+                    if let Err(error) = tray::hide_main_window(&handle) {
+                        eprintln!("Could not hide GestureOS window: {error}");
+                    }
+                }) {
+                    eprintln!("Could not schedule hiding GestureOS: {error}");
                 }
             }
         })

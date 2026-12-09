@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Camera, CameraOff, CircleAlert } from "lucide-react";
 import "./CameraPreview.css";
 import { HandLandmarkerOverlay } from "./HandLandmarkerOverlay";
@@ -167,12 +168,16 @@ export function CameraPreview() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const requestRef = useRef<Promise<void> | null>(null);
-  const cancelRef = useRef(false);
+  const wantsCameraRef = useRef(false);
+  const windowVisibleRef = useRef(true);
   const [status, setStatus] = useState<CameraStatus>("idle");
   const [error, setError] = useState<string | null>(null);
 
   const stopCamera = useCallback(() => {
-    if (requestRef.current) cancelRef.current = true;
+    wantsCameraRef.current = false;
+    lastAltTabSwipeId.current = 0;
+    pinchVolumeRef.current.pendingLevel = null;
+    pointingBrightnessRef.current.pendingLevel = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -180,16 +185,17 @@ export function CameraPreview() {
   }, []);
 
   const startCamera = useCallback(() => {
-    if (streamRef.current || document.visibilityState !== "visible") return;
+    if (!windowVisibleRef.current || document.visibilityState !== "visible") return;
+    wantsCameraRef.current = true;
+    if (streamRef.current) return;
     setError(null);
     setStatus("requesting");
-    cancelRef.current = false;
-    // A permission request can still be pending when the window is reopened.
+    // Reuse a pending permission request instead of opening a second stream.
     if (requestRef.current) return;
     const request = (async () => {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Захват камеры недоступен. Запустите GestureOS через Tauri/WebView2.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 }, facingMode: "user" } });
-      if (cancelRef.current || document.visibilityState !== "visible") {
+      if (!wantsCameraRef.current || !windowVisibleRef.current || document.visibilityState !== "visible") {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -198,20 +204,32 @@ export function CameraPreview() {
       setStatus("running");
     })();
     requestRef.current = request;
-    void request.catch((cause: unknown) => { if (!cancelRef.current) setError(cameraError(cause)); }).finally(() => {
+    void request.catch((cause: unknown) => { if (wantsCameraRef.current) setError(cameraError(cause)); }).finally(() => {
       requestRef.current = null;
       if (!streamRef.current) setStatus("idle");
     });
   }, []);
 
   useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
     const syncCameraWithWindow = () => {
-      if (document.visibilityState !== "visible") stopCamera();
+      if (!windowVisibleRef.current || document.visibilityState !== "visible") stopCamera();
       else if ("__TAURI_INTERNALS__" in window) startCamera();
     };
     document.addEventListener("visibilitychange", syncCameraWithWindow);
+    if ("__TAURI_INTERNALS__" in window) {
+      void listen<boolean>("gestureos://window-visibility", ({ payload }) => {
+        windowVisibleRef.current = payload;
+        syncCameraWithWindow();
+      }).then((dispose) => {
+        if (disposed) dispose(); else unlisten = dispose;
+      }).catch((cause: unknown) => { if (!disposed) setError(String(cause)); });
+    }
     syncCameraWithWindow();
     return () => {
+      disposed = true;
+      unlisten?.();
       document.removeEventListener("visibilitychange", syncCameraWithWindow);
       stopCamera();
     };

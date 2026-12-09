@@ -12,8 +12,8 @@ pub fn activate_window(id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn hide_window(window: tauri::WebviewWindow) -> Result<(), String> {
-    window.hide().map_err(|error| format!("Could not hide GestureOS: {error}"))
+pub async fn hide_window(app: AppHandle) -> Result<(), String> {
+    crate::tray::hide_main_window(&app)
 }
 
 #[tauri::command]
@@ -43,16 +43,28 @@ pub fn get_hotkey_enabled(state: State<'_, AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn get_system_volume() -> Result<f32, String> { system_volume::get_level() }
+pub async fn get_system_volume() -> Result<f32, String> {
+    tauri::async_runtime::spawn_blocking(system_volume::get_level).await
+        .map_err(|error| format!("Volume task failed: {error}"))?
+}
 
 #[tauri::command]
-pub fn set_system_volume(level: f32) -> Result<f32, String> { system_volume::set_level(level) }
+pub async fn set_system_volume(level: f32) -> Result<f32, String> {
+    tauri::async_runtime::spawn_blocking(move || system_volume::set_level(level)).await
+        .map_err(|error| format!("Volume task failed: {error}"))?
+}
 
 #[tauri::command]
-pub fn get_system_brightness() -> Result<f32, String> { system_brightness::get_level() }
+pub async fn get_system_brightness() -> Result<f32, String> {
+    tauri::async_runtime::spawn_blocking(system_brightness::get_level).await
+        .map_err(|error| format!("Brightness task failed: {error}"))?
+}
 
 #[tauri::command]
-pub fn set_system_brightness(level: f32) -> Result<f32, String> { system_brightness::set_level(level) }
+pub async fn set_system_brightness(level: f32) -> Result<f32, String> {
+    tauri::async_runtime::spawn_blocking(move || system_brightness::set_level(level)).await
+        .map_err(|error| format!("Brightness task failed: {error}"))?
+}
 
 #[tauri::command]
 pub fn start_alt_tab() -> Result<(), String> { system_window_actions::start_alt_tab() }

@@ -28,3 +28,51 @@ The default global shortcut is `Ctrl+Shift+Space`. It can be turned off from the
 - Windows may refuse foreground activation for security reasons. GestureOS returns an error in that case and does not try to bypass the restriction.
 
 Stage 2 can connect a gesture recognition module to the same independent window manager API.
+
+
+## Windows lifecycle / Alt + Copilot
+
+The Windows build uses a single-instance plugin. Starting another copy requests
+that the existing window be restored. The title-bar X and the in-app X hide the
+window; left-click the tray icon to restore it, and right-click > Exit to quit.
+Camera capture is paused while hidden, as before. The default Ctrl+Shift+Space
+shortcut remains available.
+
+For Alt + Copilot, install the optional hotkey helper against the **newly built**
+executable. Close older running copies before rebuilding or reinstalling.
+
+```powershell
+npm ci
+npm run build
+npm run test:gestures
+npm run tauri build
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Set-GestureOSHotkey.ps1 -Install -AppPath .\src-tauri\target\release\gestureos.exe
+```
+Adjust AppPath if you use a custom Cargo target directory. The helper's startup
+shortcut is per-user and should be replaced by reinstalling it after a rebuild.
+Use -UseWinC only for keyboards which send Win+C instead of Win+Shift+F23.
+The installation check verifies that Windows accepts the keyboard hook, not
+that the physical Copilot key emits the expected sequence. Some firmware,
+Windows shortcuts, AltGr layouts, or other remappers may require a different
+binding. The helper intercepts the configured chord only; no key logging or
+network access is added.
+
+### Manual acceptance (Windows 11, physical keyboard)
+
+- Launch the new exe ten times; with one running, repeated launches should
+  restore the same window rather than create duplicate tray icons.
+- Close via both X buttons; the window should disappear, the tray icon should
+  stay, and the camera should pause. Restore via tray and Ctrl+Shift+Space.
+- Repeat hide/restore twenty times, including while requesting camera permission
+  and changing brightness. The UI should not freeze.
+- With the helper installed, try both left and right Alt + physical Copilot
+  key from a different application, with GestureOS closed, visible and hidden.
+  The expected result is one restored GestureOS window, not a browser page.
+- Confirm regular Copilot without Alt and unrelated shortcuts remain unchanged.
+- Test V-sign/Alt+Tab, volume and brightness; confirm no stuck Alt after hiding.
+- Right-click the tray and select Exit; the app should terminate and release
+  camera and hotkey resources. The separate helper stays available to reopen it.
+
+The single-instance dependency is new; the first Cargo build resolves and
+updates Cargo.lock. Commit the generated lockfile after a successful Windows
+build. This checklist is not a claim that physical Windows tests have passed.
