@@ -44,10 +44,8 @@ $arguments = '"' + $AppPath + '"'
 if ($UseWinC) { $arguments += ' --win-c' }
 $check = Start-Process -FilePath $launcher -ArgumentList "$arguments --check" -WindowStyle Hidden -Wait -PassThru
 switch ($check.ExitCode) {
-    0 { Write-Output 'Hotkey registration check passed.' }
-    3 { Write-Warning 'Windows accepted only Alt + Win + Shift + F23.' }
-    4 { Write-Warning 'Windows accepted only Alt + Win + C.' }
-    default { throw "Alt + Copilot registration check failed (exit code $($check.ExitCode))." }
+    0 { Write-Output 'Keyboard hook installation check passed. Test Alt + Copilot physically.' }
+    default { throw "Alt + Copilot hook installation check failed (exit code $($check.ExitCode))." }
 }
 
 $startup = [Environment]::GetFolderPath('Startup')
@@ -58,7 +56,7 @@ if ($startup) {
     $shortcut.TargetPath = $launcher
     $shortcut.Arguments = $arguments
     $shortcut.WorkingDirectory = $outputDirectory
-    $shortcut.Description = 'Open GestureOS with Right Alt + Copilot'
+    $shortcut.Description = 'Open GestureOS with Alt + Copilot'
     $shortcut.Save()
 
     $running = Start-Process -FilePath $launcher -ArgumentList $arguments -WindowStyle Hidden -PassThru

@@ -41,13 +41,17 @@ export default function App() {
     void refreshWindows();
     if (!isTauri()) return;
     void invoke<boolean>("get_hotkey_enabled").then(setHotkeyEnabled).catch(() => undefined);
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen("gestureos://open-switcher", () => {
+      if (disposed) return;
       setQuery("");
       void refreshWindows();
       void invoke<boolean>("get_hotkey_enabled").then(setHotkeyEnabled).catch(() => undefined);
-    }).then((dispose) => { unlisten = dispose; });
-    return () => unlisten?.();
+    }).then((dispose) => {
+      if (disposed) dispose(); else unlisten = dispose;
+    }).catch((cause: unknown) => { if (!disposed) setError(String(cause)); });
+    return () => { disposed = true; unlisten?.(); };
   }, [refreshWindows]);
 
   const filteredWindows = useMemo(() => {
