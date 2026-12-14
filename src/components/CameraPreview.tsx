@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { Camera, CameraOff, CircleAlert } from "lucide-react";
 import "./CameraPreview.css";
 import { HandLandmarkerOverlay } from "./HandLandmarkerOverlay";
@@ -169,7 +168,6 @@ export function CameraPreview() {
   const streamRef = useRef<MediaStream | null>(null);
   const requestRef = useRef<Promise<void> | null>(null);
   const wantsCameraRef = useRef(false);
-  const windowVisibleRef = useRef(true);
   const [status, setStatus] = useState<CameraStatus>("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -185,7 +183,6 @@ export function CameraPreview() {
   }, []);
 
   const startCamera = useCallback(() => {
-    if (!windowVisibleRef.current || document.visibilityState !== "visible") return;
     wantsCameraRef.current = true;
     if (streamRef.current) return;
     setError(null);
@@ -195,7 +192,7 @@ export function CameraPreview() {
     const request = (async () => {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Захват камеры недоступен. Запустите GestureOS через Tauri/WebView2.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 }, facingMode: "user" } });
-      if (!wantsCameraRef.current || !windowVisibleRef.current || document.visibilityState !== "visible") {
+      if (!wantsCameraRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -211,28 +208,10 @@ export function CameraPreview() {
   }, []);
 
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    const syncCameraWithWindow = () => {
-      if (!windowVisibleRef.current || document.visibilityState !== "visible") stopCamera();
-      else if ("__TAURI_INTERNALS__" in window) startCamera();
-    };
-    document.addEventListener("visibilitychange", syncCameraWithWindow);
-    if ("__TAURI_INTERNALS__" in window) {
-      void listen<boolean>("gestureos://window-visibility", ({ payload }) => {
-        windowVisibleRef.current = payload;
-        syncCameraWithWindow();
-      }).then((dispose) => {
-        if (disposed) dispose(); else unlisten = dispose;
-      }).catch((cause: unknown) => { if (!disposed) setError(String(cause)); });
-    }
-    syncCameraWithWindow();
-    return () => {
-      disposed = true;
-      unlisten?.();
-      document.removeEventListener("visibilitychange", syncCameraWithWindow);
-      stopCamera();
-    };
+    // Gestures keep working while the window is hidden in the tray, so the camera
+    // follows the app's lifetime and the Stop Camera button, not window visibility.
+    if ("__TAURI_INTERNALS__" in window) startCamera();
+    return stopCamera;
   }, [startCamera, stopCamera]);
 
   return <section className="camera-card" aria-label="Camera preview">

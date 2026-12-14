@@ -13,7 +13,7 @@ pub fn activate_window(id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn hide_window(app: AppHandle) -> Result<(), String> {
-    crate::tray::hide_main_window(&app)
+    crate::tray::schedule_hide(&app)
 }
 
 #[tauri::command]

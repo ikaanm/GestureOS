@@ -64,23 +64,32 @@ pub fn show_main_window(app: &AppHandle) -> Result<(), String> {
     if let Err(error) = window.set_focus() {
         eprintln!("Could not focus GestureOS: {error}");
     }
-    if let Err(error) = app.emit("gestureos://window-visibility", true) {
-        eprintln!("Could not notify camera of restored window: {error}");
-    }
     app.emit("gestureos://open-switcher", ())
         .map_err(|error| format!("Could not refresh the window switcher: {error}"))?;
     Ok(())
 }
 
-pub fn hide_main_window(app: &AppHandle) -> Result<(), String> {
+/// Hides the main window on the main thread, after the current window event completes.
+pub fn schedule_hide(app: &AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || report(hide_main_window(&handle)))
+        .map_err(|error| format!("Could not schedule hiding GestureOS: {error}"))
+}
+
+fn hide_main_window(app: &AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main")
         .ok_or_else(|| "GestureOS main window is unavailable.".to_string())?;
     if let Err(error) = crate::system_window_actions::stop_alt_tab() {
         eprintln!("Could not release Alt+Tab before hiding: {error}");
     }
     window.hide().map_err(|error| format!("Could not hide GestureOS: {error}"))?;
-    if let Err(error) = app.emit("gestureos://window-visibility", false) {
-        eprintln!("Could not notify camera of hidden window: {error}");
+    // Tauri skips the native call when it believes the window is already hidden. If
+    // another process showed it with ShowWindow, only a direct call can hide it again.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        let hwnd = window.hwnd().map_err(|error| format!("Could not access GestureOS window: {error}"))?;
+        unsafe { ShowWindow(hwnd.0 as _, SW_HIDE) };
     }
     Ok(())
 }

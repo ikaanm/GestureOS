@@ -12,6 +12,9 @@ internal static class GestureOSHotkey
     private const int F23 = 0x86, C = 0x43, LeftWin = 0x5B, RightWin = 0x5C;
     private const int LeftShift = 0xA0, RightShift = 0xA1, LeftAlt = 0xA4, RightAlt = 0xA5;
     private const uint AltDownFlag = 0x20, InjectedFlag = 0x10;
+    private const byte UnassignedKey = 0xE8;
+    private const uint TimerMessage = 0x0113, RehookIntervalMs = 10000;
+    private const uint KeyEventUp = 0x02;
     private static readonly HookCallback Callback = HandleKey;
     private static IntPtr hook;
     private static string appPath;
@@ -40,9 +43,22 @@ internal static class GestureOSHotkey
                     try
                     {
                         if (checkOnly) return 0;
+                        // Windows silently drops a low-level hook whose callback ever times out,
+                        // and hooks installed later (e.g. by Explorer restarting after sleep) run
+                        // first. Reinstalling regularly keeps this hook alive and first in line.
+                        SetTimer(IntPtr.Zero, IntPtr.Zero, RehookIntervalMs, IntPtr.Zero);
                         Message message;
                         int result;
-                        while ((result = GetMessage(out message, IntPtr.Zero, 0, 0)) > 0) { }
+                        while ((result = GetMessage(out message, IntPtr.Zero, 0, 0)) > 0)
+                        {
+                            if (message.Id != TimerMessage) continue;
+                            IntPtr fresh = SetWindowsHookEx(KeyboardLowLevel, Callback, GetModuleHandle(null), 0);
+                            if (fresh == IntPtr.Zero) continue;
+                            // Install the new hook before removing the old one so no key is missed.
+                            IntPtr stale = hook;
+                            hook = fresh;
+                            UnhookWindowsHookEx(stale);
+                        }
                         if (result == -1) throw new Win32Exception(Marshal.GetLastWin32Error());
                         return 0;
                     }
@@ -83,13 +99,20 @@ internal static class GestureOSHotkey
             if (down && alt && win && ((!useWinC && key == F23 && shift) || (useWinC && key == C)))
             {
                 capturedKey = key;
+                // Windows no longer sees a key between Win down and Win up. Send an
+                // unassigned key so releasing Win or Alt does not open Start or a menu.
+                keybd_event(UnassignedKey, 0, 0, UIntPtr.Zero);
+                keybd_event(UnassignedKey, 0, KeyEventUp, UIntPtr.Zero);
                 if (Interlocked.CompareExchange(ref launchPending, 1, 0) == 0)
                     ThreadPool.QueueUserWorkItem(delegate(object unused)
                     {
                         try
                         {
-                            // The app's single-instance plugin restores an existing window.
+                            // Toggle: a running GestureOS (visible or in the tray) quits completely,
+                            // otherwise it starts in the tray, without a window. The app's single-instance plugin receives
+                            // --exit and exits gracefully, releasing the camera and the tray icon.
                             using (Process.Start(new ProcessStartInfo(appPath) {
+                                Arguments = IsAppRunning() ? "--exit" : "--tray",
                                 WorkingDirectory = Path.GetDirectoryName(appPath),
                                 UseShellExecute = false
                             })) { }
@@ -101,6 +124,23 @@ internal static class GestureOSHotkey
             }
         }
         return CallNextHookEx(hook, code, wParam, lParam);
+    }
+
+    private static bool IsAppRunning()
+    {
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(appPath)))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (String.Equals(process.MainModule.FileName, appPath, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                catch (Exception) { /* Exited meanwhile or not inspectable: not ours to close. */ }
+            }
+        }
+        return false;
     }
 
     private static void ShowError(string message) { MessageBox(IntPtr.Zero, message, "GestureOS Hotkey", 0x10); }
@@ -131,6 +171,10 @@ internal static class GestureOSHotkey
     private static extern IntPtr CallNextHookEx(IntPtr handle, int code, IntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr window, IntPtr id, uint elapse, IntPtr callback);
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extraInfo);
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll", SetLastError = true)]

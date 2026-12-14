@@ -10,6 +10,11 @@ use std::sync::atomic::AtomicBool;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
+/// Passed by the Alt+Copilot helper to make a running instance quit completely.
+pub const EXIT_ARGUMENT: &str = "--exit";
+/// Passed by the Alt+Copilot helper to start in the tray without showing the window.
+pub const TRAY_ARGUMENT: &str = "--tray";
+
 pub struct AppState {
     pub hotkey_enabled: AtomicBool,
 }
@@ -18,8 +23,10 @@ pub struct AppState {
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(windows)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        if let Err(error) = tray::show_main_window(app) {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if args.iter().any(|arg| arg == EXIT_ARGUMENT) {
+            app.exit(0);
+        } else if let Err(error) = tray::show_main_window(app) {
             eprintln!("Could not restore existing GestureOS instance: {error}");
         }
     }));
@@ -44,6 +51,11 @@ pub fn run() {
             commands::stop_alt_tab
         ])
         .setup(|app| {
+            // Nothing was running to close: quit before creating the tray or showing a window.
+            if std::env::args().skip(1).any(|arg| arg == EXIT_ARGUMENT) {
+                app.handle().exit(0);
+                return Ok(());
+            }
             tray::install(app.handle())?;
             if let Err(error) = hotkey::register(app.handle()) {
                 app.state::<AppState>()
@@ -51,21 +63,32 @@ pub fn run() {
                     .store(false, std::sync::atomic::Ordering::SeqCst);
                 eprintln!("GestureOS hotkey could not be registered: {error}");
             }
+            // The main window is created hidden. WebView2 creation pumps a nested message
+            // loop, and a close request that arrives before Tauri registers the window
+            // bypasses CloseRequested and quits the app. Show it only once the window,
+            // its close handler and the tray icon all exist.
+            let start_in_tray = std::env::args().skip(1).any(|arg| arg == TRAY_ARGUMENT);
+            if !start_in_tray {
+                if let Err(error) = tray::show_main_window(app.handle()) {
+                    eprintln!("Could not show GestureOS on startup: {error}");
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let app = window.app_handle().clone();
-                let handle = app.clone();
-                // Defer native window changes until after the close event.
-                if let Err(error) = app.run_on_main_thread(move || {
-                    if let Err(error) = tray::hide_main_window(&handle) {
-                        eprintln!("Could not hide GestureOS window: {error}");
-                    }
-                }) {
-                    eprintln!("Could not schedule hiding GestureOS: {error}");
+            let hide = match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    true
+                }
+                // Minimizing goes to the tray as well, instead of the taskbar.
+                tauri::WindowEvent::Resized(_) => window.is_minimized().unwrap_or(false),
+                _ => false,
+            };
+            if hide {
+                if let Err(error) = tray::schedule_hide(window.app_handle()) {
+                    eprintln!("{error}");
                 }
             }
         })

@@ -33,10 +33,16 @@ Stage 2 can connect a gesture recognition module to the same independent window 
 ## Windows lifecycle / Alt + Copilot
 
 The Windows build uses a single-instance plugin. Starting another copy requests
-that the existing window be restored. The title-bar X and the in-app X hide the
-window; left-click the tray icon to restore it, and right-click > Exit to quit.
-Camera capture is paused while hidden, as before. The default Ctrl+Shift+Space
+that the existing window be restored. The title-bar X, the minimize button
+and the in-app X hide the window; left-click the tray icon to restore it, and right-click > Exit to quit.
+Camera capture and gestures keep running while the window is hidden; use Stop
+Camera in the window or Exit in the tray to turn them off. The default Ctrl+Shift+Space
 shortcut remains available.
+
+Alt + Copilot toggles GestureOS: it starts the app in the tray (camera and
+gestures on, no window; `gestureos.exe --tray`), and when the app is already
+running (visible or in the tray) it quits it completely. Running
+`gestureos.exe --exit` does the same from a script.
 
 For Alt + Copilot, install the optional hotkey helper against the **newly built**
 executable. Close older running copies before rebuilding or reinstalling.
@@ -62,7 +68,7 @@ network access is added.
 - Launch the new exe ten times; with one running, repeated launches should
   restore the same window rather than create duplicate tray icons.
 - Close via both X buttons; the window should disappear, the tray icon should
-  stay, and the camera should pause. Restore via tray and Ctrl+Shift+Space.
+  stay, and gestures should keep working. Restore via tray and Ctrl+Shift+Space.
 - Repeat hide/restore twenty times, including while requesting camera permission
   and changing brightness. The UI should not freeze.
 - With the helper installed, try both left and right Alt + physical Copilot
