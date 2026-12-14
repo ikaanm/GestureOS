@@ -3,6 +3,7 @@ name = "gestureos"
 version = "0.1.0"
 description = "A lightweight Windows window switcher"
 authors = ["GestureOS"]
+license = "MIT"
 edition = "2021"
 
 [lib]

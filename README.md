@@ -82,3 +82,7 @@ network access is added.
 The single-instance dependency is new; the first Cargo build resolves and
 updates Cargo.lock. Commit the generated lockfile after a successful Windows
 build. This checklist is not a claim that physical Windows tests have passed.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
