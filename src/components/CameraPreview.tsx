@@ -168,11 +168,14 @@ export function CameraPreview() {
   const streamRef = useRef<MediaStream | null>(null);
   const requestRef = useRef<Promise<void> | null>(null);
   const wantsCameraRef = useRef(false);
+  // True while the camera is wanted but missing or lost, so it is reopened once it reappears.
+  const awaitingDeviceRef = useRef(false);
   const [status, setStatus] = useState<CameraStatus>("idle");
   const [error, setError] = useState<string | null>(null);
 
   const stopCamera = useCallback(() => {
     wantsCameraRef.current = false;
+    awaitingDeviceRef.current = false;
     lastAltTabSwipeId.current = 0;
     pinchVolumeRef.current.pendingLevel = null;
     pointingBrightnessRef.current.pendingLevel = null;
@@ -185,8 +188,11 @@ export function CameraPreview() {
   const startCamera = useCallback(() => {
     wantsCameraRef.current = true;
     if (streamRef.current) return;
-    setError(null);
-    setStatus("requesting");
+    // Background retries for a missing device stay quiet instead of flashing the UI every few seconds.
+    if (!awaitingDeviceRef.current) {
+      setError(null);
+      setStatus("requesting");
+    }
     // Reuse a pending permission request instead of opening a second stream.
     if (requestRef.current) return;
     const request = (async () => {
@@ -196,12 +202,29 @@ export function CameraPreview() {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
+      awaitingDeviceRef.current = false;
+      setError(null);
       streamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
       setStatus("running");
+      // The device dropping off the bus ends its tracks: release the stream and wait for it to return.
+      stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => {
+        if (streamRef.current !== stream) return;
+        stream.getTracks().forEach((other) => other.stop());
+        streamRef.current = null;
+        if (videoRef.current) videoRef.current.srcObject = null;
+        awaitingDeviceRef.current = wantsCameraRef.current;
+        setStatus("idle");
+        if (wantsCameraRef.current) setError("Камера отключилась. GestureOS подключит её снова, когда она появится.");
+      }));
     })();
     requestRef.current = request;
-    void request.catch((cause: unknown) => { if (wantsCameraRef.current) setError(cameraError(cause)); }).finally(() => {
+    void request.catch((cause: unknown) => {
+      if (!wantsCameraRef.current) return;
+      const name = cause instanceof DOMException ? cause.name : "";
+      awaitingDeviceRef.current = ["NotFoundError", "DevicesNotFoundError", "NotReadableError", "TrackStartError", "AbortError"].includes(name);
+      setError(cameraError(cause));
+    }).finally(() => {
       requestRef.current = null;
       if (!streamRef.current) setStatus("idle");
     });
@@ -214,12 +237,26 @@ export function CameraPreview() {
     return stopCamera;
   }, [startCamera, stopCamera]);
 
+  useEffect(() => {
+    // Reopen a camera that was missing or dropped off the bus once it is back. devicechange
+    // covers most cases; the slow retry covers devices that return without firing it.
+    const retry = () => {
+      if (awaitingDeviceRef.current && wantsCameraRef.current && !streamRef.current && !requestRef.current) startCamera();
+    };
+    navigator.mediaDevices?.addEventListener("devicechange", retry);
+    const timer = window.setInterval(retry, 5000);
+    return () => {
+      navigator.mediaDevices?.removeEventListener("devicechange", retry);
+      window.clearInterval(timer);
+    };
+  }, [startCamera]);
+
   return <section className="camera-card" aria-label="Camera preview">
     <div className="camera-copy">
       <div className="camera-heading"><Camera size={15} /><span>CAMERA PREVIEW</span></div>
       <p>{status === "running" ? "Camera is on" : status === "requesting" ? "Waiting for camera permission…" : "Camera is off"}</p>
       <div className="camera-controls">
-        <button className="camera-button primary" type="button" onClick={startCamera} disabled={status !== "idle"}><Camera size={14} />{status === "requesting" ? "Starting…" : "Start Camera"}</button>
+        <button className="camera-button primary" type="button" onClick={() => { awaitingDeviceRef.current = false; startCamera(); }} disabled={status !== "idle"}><Camera size={14} />{status === "requesting" ? "Starting…" : "Start Camera"}</button>
         <button className="camera-button" type="button" onClick={stopCamera} disabled={status === "idle"}><CameraOff size={14} />Stop Camera</button>
       </div>
     </div>
